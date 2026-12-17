@@ -1,0 +1,56 @@
+# Copy this file to .github/workflows/build-from-zip.yml in your GitHub repository.
+# It builds the APK from RoboForge3D*.zip in the repository root, so nothing has to be unpacked by hand.
+name: Build APK from ZIP
+on:
+  push:
+    paths:
+      - 'RoboForge3D*.zip'
+      - '.github/workflows/build-from-zip.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unpack project
+        run: |
+          ZIP=$(ls RoboForge3D*.zip 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::Upload RoboForge3D-Complete-Project.zip to the repository root first."
+            exit 1
+          fi
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/build"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Unit tests
+        working-directory: ${{ runner.temp }}/build/roboforge-3d
+        run: bash ./gradlew test
+      - name: Build debug APK
+        working-directory: ${{ runner.temp }}/build/roboforge-3d
+        run: |
+          bash ./gradlew :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/RoboForge3D-debug.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/RoboForge3D-debug.apk
+          archive: false
+      - name: Lint
+        working-directory: ${{ runner.temp }}/build/roboforge-3d
+        run: bash ./gradlew :app:lintDebug
+      - name: Save the source files into the repository
+        run: |
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/source"
+          # Workflow files cannot be pushed with the built-in token, so .github is left alone.
+          rsync -a --exclude '.github' "$RUNNER_TEMP/source/roboforge-3d/" ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Unpack RoboForge 3D source from $ZIP"
+          git push
